@@ -1,0 +1,505 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Feature World: Random Chaos Edition</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: #000;
+        }
+        
+        #canvas {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+        
+        #controls {
+            position: fixed;
+            bottom: 20px;
+            left: 20px;
+            display: grid;
+            grid-template-columns: repeat(3, 60px);
+            grid-template-rows: repeat(3, 60px);
+            gap: 5px;
+        }
+        
+        .control-btn {
+            background: rgba(255, 255, 255, 0.15);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            border-radius: 50%;
+            color: white;
+            font-size: 24px;
+            cursor: pointer;
+            transition: all 0.2s;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.2);
+        }
+        
+        .control-btn:hover {
+            background: rgba(255, 255, 255, 0.25);
+            transform: scale(1.1);
+        }
+        
+        .control-btn:active {
+            transform: scale(0.95);
+            background: rgba(255, 255, 255, 0.35);
+        }
+        
+        #up { grid-column: 2; grid-row: 1; }
+        #left { grid-column: 1; grid-row: 2; }
+        #down { grid-column: 2; grid-row: 2; }
+        #right { grid-column: 3; grid-row: 2; }
+        
+        #jumpBtn {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            width: 100px;
+            height: 100px;
+            background: rgba(76, 175, 80, 0.15);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            border-radius: 50%;
+            color: white;
+            font-size: 24px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: all 0.2s;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.2);
+        }
+        
+        #jumpBtn:hover {
+            background: rgba(76, 175, 80, 0.25);
+            transform: scale(1.1);
+        }
+        
+        #jumpBtn:active {
+            transform: scale(0.95);
+            background: rgba(76, 175, 80, 0.35);
+        }
+        
+        #notification {
+            position: fixed;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0, 0, 0, 0.4);
+            backdrop-filter: blur(10px);
+            color: white;
+            padding: 15px 30px;
+            border-radius: 30px;
+            font-size: 18px;
+            font-weight: 500;
+            display: none;
+            animation: slideDown 0.3s ease-out;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+        }
+        
+        @keyframes slideDown {
+            from {
+                transform: translateX(-50%) translateY(-100%);
+                opacity: 0;
+            }
+            to {
+                transform: translateX(-50%) translateY(0);
+                opacity: 1;
+            }
+        }
+        
+        @keyframes fadeOut {
+            from { opacity: 1; }
+            to { opacity: 0; }
+        }
+        
+        .fade-out {
+            animation: fadeOut 1s forwards;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="canvas"></canvas>
+    
+    <div id="controls">
+        <button class="control-btn" id="up">↑</button>
+        <button class="control-btn" id="left">←</button>
+        <button class="control-btn" id="down">↓</button>
+        <button class="control-btn" id="right">→</button>
+    </div>
+    
+    <button id="jumpBtn">JUMP</button>
+    
+    <div id="notification"></div>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        // Scene setup
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('canvas'), antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        
+        // Sky with gradient effect
+        const skyGeometry = new THREE.SphereGeometry(500, 32, 32);
+        const skyMaterial = new THREE.ShaderMaterial({
+            uniforms: {
+                topColor: { value: new THREE.Color(0x0077ff) },
+                bottomColor: { value: new THREE.Color(0xffffff) },
+                offset: { value: 400 },
+                exponent: { value: 0.6 }
+            },
+            vertexShader: `
+                varying vec3 vWorldPosition;
+                void main() {
+                    vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+                    vWorldPosition = worldPosition.xyz;
+                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                }
+            `,
+            fragmentShader: `
+                uniform vec3 topColor;
+                uniform vec3 bottomColor;
+                uniform float offset;
+                uniform float exponent;
+                varying vec3 vWorldPosition;
+                void main() {
+                    float h = normalize(vWorldPosition + offset).y;
+                    gl_FragColor = vec4(mix(bottomColor, topColor, max(pow(max(h, 0.0), exponent), 0.0)), 1.0);
+                }
+            `,
+            side: THREE.BackSide
+        });
+        const sky = new THREE.Mesh(skyGeometry, skyMaterial);
+        scene.add(sky);
+        
+        // Lighting with ambient and directional lights
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
+        scene.add(ambientLight);
+        
+        const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+        directionalLight.position.set(100, 100, 50);
+        directionalLight.castShadow = true;
+        directionalLight.shadow.mapSize.width = 2048;
+        directionalLight.shadow.mapSize.height = 2048;
+        directionalLight.shadow.camera.left -100;
+        directionalLight.shadow.camera.right = 100;
+        directionalLight.shadow.camera.top = 100;
+        directionalLight.shadow.camera.bottom = -100;
+        directionalLight.shadow.camera.far = 300;
+        scene.add(directionalLight);
+        
+        // Clouds with randomized shapes
+        const clouds = [];
+        function createCloud(x, y, z) {
+            const cloud = new THREE.Group();
+            
+            for (let i = 0; i < 5; i++) {
+                const geometry = new THREE.SphereGeometry(Math.random() * 8 + 5, 16, 16);
+                const material = new THREE.MeshLambertMaterial({ 
+                    color: 0xffffff,
+                    transparent: true,
+                    opacity: 0.8
+                });
+                const sphere = new THREE.Mesh(geometry, material);
+                sphere.position.set(
+                    Math.random() * 20 - 10,
+                    Math.random() * 5 - 2.5,
+                    Math.random() * 15 - 7.5
+                );
+                cloud.add(sphere);
+            }
+            
+            cloud.position.set(x, y, z);
+            scene.add(cloud);
+            clouds.push(cloud);
+        }
+        
+        // Create clouds
+        for (let i = 0; i < 8; i++) {
+            createCloud(
+                Math.random() * 400 - 200,
+                Math.random() * 50 + 80,
+                Math.random() * 400 - 200
+            );
+        }
+        
+        // Rolling terrain with noise
+        const terrainGeometry = new THREE.PlaneGeometry(400, 400, 100, 100);
+        const terrainMaterial = new THREE.MeshLambertMaterial({ 
+            color: 0x3a7d44,
+            wireframe: false
+        });
+        const terrain = new THREE.Mesh(terrainGeometry, terrainMaterial);
+        terrain.rotation.x = -Math.PI / 2;
+        terrain.receiveShadow = true;
+        
+        // Create rolling hills
+        const vertices = terrainGeometry.attributes.position.array;
+        for (let i = 0; i < vertices.length; i += 3) {
+            const x = vertices[i];
+            const y = vertices[i + 1];
+            vertices[i + 2] = Math.sin(x * 0.02) * 10 + 
+                             Math.cos(y * 0.02) * 8 + 
+                             Math.sin(x * 0.05) * 5 +
+                             Math.cos(y * 0.03) * 3;
+        }
+        terrainGeometry.computeVertexNormals();
+        scene.add(terrain);
+        
+        // Character with green head and brown body
+        const character = new THREE.Group();
+        
+        // Head
+        const headGeometry = new THREE.SphereGeometry(1.5, 32, 32);
+        const headMaterial = new THREE.MeshLambertMaterial({ color: 0x4CAF50 });
+        const head = new THREE.Mesh(headGeometry, headMaterial);
+        head.position.y = 5;
+        head.castShadow = true;
+        character.add(head);
+        
+        // Body
+        const bodyGeometry = new THREE.CylinderGeometry(1.2, 1.2, 3);
+        const bodyMaterial = new THREE.MeshLambertMaterial({ color: 0x8B4513 });
+        const body = new THREE.Mesh(bodyGeometry, bodyMaterial);
+        body.position.y = 2.5;
+        body.castShadow = true;
+        character.add(body);
+        
+        // Arms
+        const armGeometry = new THREE.CylinderGeometry(0.3, 0.3, 2);
+        const armMaterial = new THREE.MeshLambertMaterial({ color: 0x8B4513 });
+        
+        const leftArm = new THREE.Mesh(armGeometry, armMaterial);
+        leftArm.position.set(-1.5, 3, 0);
+        leftArm.rotation.z = Math.PI / 6;
+        leftArm.castShadow = true;
+        character.add(leftArm);
+        
+        const rightArm = new THREE.Mesh(armGeometry, armMaterial);
+        rightArm.position.set(1.5, 3, 0);
+        rightArm.rotation.z = -Math.PI / 6;
+        rightArm.castShadow = true;
+        character.add(rightArm);
+        
+        // Legs
+        const legGeometry = new THREE.CylinderGeometry(0.4, 0.4, 2.5);
+        const legMaterial = new THREE.MeshLambertMaterial({ color: 0x654321 });
+        
+        const leftLeg = new THREE.Mesh(legGeometry, legMaterial);
+        leftLeg.position.set(-0.6, 0.5, 0);
+        leftLeg.castShadow = true;
+        character.add(leftLeg);
+        
+        const rightLeg = new THREE.Mesh(legGeometry, legMaterial);
+        rightLeg.position.set(0.6, 0.5, 0);
+        rightLeg.castShadow = true;
+        character.add(rightLeg);
+        
+        character.position.set(0, 0, 0);
+        scene.add(character);
+        
+        // Special effects
+        const specialEffects = [];
+        const effectTypes = ['speed', 'slow', 'invisible', 'jump', 'size', 'gravity', 'rainbow'];
+        
+        // Create more diverse special objects
+        function createSpecialObject(x, y, z) {
+            const effectType = effectTypes[Math.floor(Math.random() * effectTypes.length)];
+            let geometry, material;
+            
+            const colors = [0xff0000, 0x00ff00, 0x0000ff, 0xffff00, 0xff00ff, 0x00ffff, 0xffa500];
+            const color = colors[Math.floor(Math.random() * colors.length)];
+            
+            switch (Math.floor(Math.random() * 4)) {
+                case 0:
+                    geometry = new THREE.BoxGeometry(2, 2, 2);
+                    material = new THREE.MeshLambertMaterial({ color });
+                    break;
+                case 1:
+                    geometry = new THREE.SphereGeometry(1.5, 32, 32);
+                    material = new THREE.MeshLambertMaterial({ color });
+                    break;
+                case 2:
+                    geometry = new THREE.ConeGeometry(1.5, 3, 32);
+                    material = new THREE.MeshLambertMaterial({ color });
+                    break;
+                case 3:
+                    geometry = new THREE.TorusGeometry(1.5, 0.5, 16, 100);
+                    material = new THREE.MeshLambertMaterial({ color });
+                    break;
+            }
+            
+            const mesh = new THREE.Mesh(geometry, material);
+            mesh.position.set(x, y, z);
+            mesh.castShadow = true;
+            mesh.userData.effect = effectType;
+            mesh.userData.originalColor = color;
+            mesh.userData.rotationSpeed = Math.random() * 0.05 + 0.01;
+            
+            scene.add(mesh);
+            specialEffects.push(mesh);
+        }
+        
+        // Create many special objects
+        for (let i = 0; i < 30; i++) {
+            createSpecialObject(
+                Math.random() * 300 - 150,
+                Math.random() * 5 + 2,
+                Math.random() * 300 - 150
+            );
+        }
+        
+        // Camera position
+        camera.position.set(0, 15, 25);
+        camera.lookAt(character.position);
+        
+        // Movement variables
+        const movement = {
+            forward: false,
+            backward: false,
+            left: false,
+            right: false,
+            jumping: false
+        };
+        
+        let characterSpeed = 0.2;
+        let jumpVelocity = 0;
+        let isJumping = false;
+        let isInvisible = false;
+        let isRainbow = false;
+        let originalSpeed = 0.2;
+        let originalJumpPower = 0.4;
+        
+        // Control buttons
+        document.getElementById('up').addEventListener('mousedown', () => movement.forward = true);
+        document.getElementById('up').addEventListener('mouseup', () => movement.forward = false);
+        document.getElementById('up').addEventListener('touchstart', () => movement.forward = true);
+        document.getElementById('up').addEventListener('touchend', () => movement.forward = false);
+        
+        document.getElementById('down').addEventListener('mousedown', () => movement.backward = true);
+        document.getElementById('down').addEventListener('mouseup', () => movement.backward = false);
+        document.getElementById('down').addEventListener('touchstart', () => movement.backward = true);
+        document.getElementById('down').addEventListener('touchend', () => movement.backward = false);
+        
+        document.getElementById('left').addEventListener('mousedown', () => movement.left = true);
+        document.getElementById('left').addEventListener('mouseup', () => movement.left = false);
+        document.getElementById('left').addEventListener('touchstart', () => movement.left = true);
+        document.getElementById('left').addEventListener('touchend', () => movement.left = false);
+        
+        document.getElementById('right').addEventListener('mousedown', () => movement.right = true);
+        document.getElementById('right').addEventListener('mouseup', () => movement.right = false);
+        document.getElementById('right').addEventListener('touchstart', () => movement.right = true);
+        document.getElementById('right').addEventListener('touchend', () => movement.right = false);
+        
+        document.getElementById('jumpBtn').addEventListener('mousedown', jump);
+        document.getElementById('jumpBtn').addEventListener('touchstart', jump);
+        
+        // Keyboard controls
+        document.addEventListener('keydown', (e) => {
+            switch(e.key) {
+                case 'ArrowUp': movement.forward = true; break;
+                case 'ArrowDown': movement.backward = true; break;
+                case 'ArrowLeft': movement.left = true; break;
+                case 'ArrowRight': movement.right = true; break;
+                case ' ': jump(); break;
+            }
+        });
+        
+        document.addEventListener('keyup', (e) => {
+            switch(e.key) {
+                case 'ArrowUp': movement.forward = false; break;
+                case 'ArrowDown': movement.backward = false; break;
+                case 'ArrowLeft': movement.left = false; break;
+                case 'ArrowRight': movement.right = false; break;
+            }
+        });
+        
+        function jump() {
+            if (!isJumping) {
+                isJumping = true;
+                jumpVelocity = originalJumpPower;
+            }
+        }
+        
+        function showNotification(text) {
+            const notification = document.getElementById('notification');
+            notification.textContent = text;
+            notification.style.display = 'block';
+            notification.classList.remove('fade-out');
+            
+            setTimeout(() => {
+                notification.classList.add('fade-out');
+                setTimeout(() => {
+                    notification.style.display = 'none';
+                }, 1000);
+            }, 2000);
+        }
+        
+        function checkCollisions() {
+            const characterBox = new THREE.Box3().setFromObject(character);
+            
+            specialEffects.forEach(obj => {
+                const objectBox = new THREE.Box3().setFromObject(obj);
+                
+                if (characterBox.intersectsBox(objectBox)) {
+                    const effect = obj.userData.effect;
+                    
+                    switch(effect) {
+                        case 'speed':
+                            characterSpeed = originalSpeed * 2;
+                            showNotification('SPEED BOOST! 🚀');
+                            setTimeout(() => { characterSpeed = originalSpeed; }, 5000);
+                            break;
+                        case 'slow':
+                            characterSpeed = originalSpeed * 0.3;
+                            showNotification('SLOWED DOWN! 🐌');
+                            setTimeout(() => { characterSpeed = originalSpeed; }, 5000);
+                            break;
+                        case 'invisible':
+                            isInvisible = true;
+                            character.traverse(child => {
+                                if (child.material) child.material.transparent = true;
+                                if (child.material) child.material.opacity = 0.2;
+                            });
+                            showNotification('INVISIBLE! 👻');
+                            setTimeout(() => {
+                                isInvisible = false;
+                                character.traverse(child => {
+                                    if (child.material) child.material.opacity = 1;
+                                    if (child.material) child.material.transparent = false;
+                                });
+                            }, 5000);
+                            break;
+                        case 'jump':
+                            originalJumpPower = 0.7;
+                            showNotification('SUPER JUMP! 🦘');
+                            setTimeout(() => { originalJumpPower = 0.4; }, 5000);
+                            break;
+                        case 'size':
+                            character.scale.set(1.5, 1.5, 1.5);
+                            showNotification('GIANT SIZE! 🦾');
+                            setTimeout(() => { character.scale.set(1, 1, 1); }, 5000);
+                            break;
+                        case 'gravity':
+                            originalJumpPower = 0.1;
+                            showNotification('MOON GRAVITY! 🌙');
+                            setTimeout(() => { originalJumpPower = 0.4; }, 5000);
+                            break;
+                        case 'rainbow':
+                            isRainbow = true;
+                            showNotification('RAINBOW MODE! 🌈');
+                            setTimeout(() => { isRainbow = false; }, 5000);
+                            break;
+                    }
+                    
+                    // Move object to new random position
+                    obj.pos
